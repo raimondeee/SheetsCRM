@@ -37,6 +37,7 @@ import {
   mergeOverlayOntoTicket,
 } from "./overlay-db";
 import { buildUiFieldValues } from "./ui-field-slots";
+import { emptyLinkedCases } from "./linked-cases";
 import { DEFAULT_TIMER_SETTINGS, type TimerSettings } from "./timer-settings";
 import type { ColumnMapping } from "./types";
 import { withOpsMetric } from "./ops-metrics";
@@ -248,7 +249,7 @@ function buildTicketFromSheetRow(
     gmailOpenUrl: null,
     gmailLinkArchivedAt: null,
     forceNewGmailThreadOnSend: false,
-    linkedCases: ["", "", ""],
+    linkedCases: emptyLinkedCases(),
     internalTools: {
       k: getCellValueByRole(row, config, "internalToolK"),
       m: getCellValueByRole(row, config, "internalToolM"),

@@ -21,6 +21,7 @@ import {
   updateTicketLinkedCase,
   resolveSheetConfigForRowId,
 } from "@/lib/overlay-db";
+import { isLinkedCaseIndex } from "@/lib/linked-cases";
 import { passesAirbnbUserIdResolveGate } from "@/lib/ticket-action-validation";
 import { isAirbnbUserIdExempt } from "@/lib/airbnb-user-id";
 import {
@@ -330,13 +331,8 @@ async function handlePatch(request: Request) {
       clearInitialResponseSla(rowId);
     }
 
-    if (
-      typeof linkedCaseIndex === "number" &&
-      linkedCaseIndex >= 0 &&
-      linkedCaseIndex <= 2 &&
-      typeof linkedCaseUrl === "string"
-    ) {
-      updateTicketLinkedCase(rowId, linkedCaseIndex as 0 | 1 | 2, linkedCaseUrl);
+    if (isLinkedCaseIndex(linkedCaseIndex) && typeof linkedCaseUrl === "string") {
+      updateTicketLinkedCase(rowId, linkedCaseIndex, linkedCaseUrl);
     }
 
     return NextResponse.json({

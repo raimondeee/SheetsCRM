@@ -1,5 +1,6 @@
 import type { Ticket } from "./types";
 import { EXAMPLE_SPREADSHEET_ID } from "./default-sheet-config";
+import { emptyLinkedCases } from "./linked-cases";
 import { mergeOverlayOntoTicket } from "./overlay-db";
 import { DEFAULT_TIMER_SETTINGS, type TimerSettings } from "./timer-settings";
 
@@ -133,7 +134,7 @@ export function getMockTickets(
       gmailOpenUrl: null,
       gmailLinkArchivedAt: null,
       forceNewGmailThreadOnSend: false,
-      linkedCases: ["", "", ""],
+      linkedCases: emptyLinkedCases(),
       slaHours: timerSettings.defaultSlaHours,
       slaDueAt: null,
       slaBreached: false,

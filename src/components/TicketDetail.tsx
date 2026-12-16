@@ -91,7 +91,12 @@ import {
   openAttachmentFolderInFinder,
 } from "@/lib/attachment-download-folder";
 import {
+  LINKED_CASE_COLLAPSED_COUNT,
+  LINKED_CASE_SLOT_COUNT,
+  linkedCasesUseExpandedSlots,
+  normalizeLinkedCases,
   parseLinkedCase,
+  type LinkedCaseIndex,
 } from "@/lib/linked-cases";
 import { threadLinkNoticeNeedsBackfill } from "@/lib/gmail-thread-link";
 import {
@@ -223,7 +228,7 @@ interface TicketDetailProps {
       closeOutcome?: CloseOutcomeAnswers;
     }
   ) => Promise<void>;
-  onLinkedCaseChange: (rowId: string, index: 0 | 1 | 2, url: string) => Promise<void>;
+  onLinkedCaseChange: (rowId: string, index: LinkedCaseIndex, url: string) => Promise<void>;
   externalTools?: ExternalToolLink[];
   /** When true, show the Recent sends panel (archive capture always runs). */
   recentSendsPanelEnabled?: boolean;
@@ -3399,17 +3404,11 @@ export function TicketDetail({
                 <p className="mt-0.5 text-[10px] text-zendesk-muted">
                   Label · URL
                 </p>
-                <ul className="mt-2 space-y-1">
-                  {ticket.linkedCases.map((value, index) => (
-                    <li key={index}>
-                      <LinkedCaseField
-                        slot={index + 1}
-                        value={value}
-                        onSave={(next) => onLinkedCaseChange(ticket.rowId, index as 0 | 1 | 2, next)}
-                      />
-                    </li>
-                  ))}
-                </ul>
+                <LinkedCasesList
+                  key={ticket.rowId}
+                  cases={ticket.linkedCases}
+                  onSave={(index, next) => onLinkedCaseChange(ticket.rowId, index, next)}
+                />
               </li>
               <li className="rounded border border-zendesk-border bg-white p-2">
                 <p className="text-xs font-medium text-zendesk-navy" data-help-tour="external-tools">
@@ -3540,6 +3539,60 @@ export function TicketDetail({
         />
       )}
     </main>
+  );
+}
+
+function LinkedCasesList({
+  cases,
+  onSave,
+}: {
+  cases: readonly string[];
+  onSave: (index: LinkedCaseIndex, value: string) => void | Promise<void>;
+}) {
+  const normalized = normalizeLinkedCases(cases);
+  const hasExtra = linkedCasesUseExpandedSlots(normalized);
+  const [expanded, setExpanded] = useState(hasExtra);
+  const collapsedByUser = useRef(false);
+
+  useEffect(() => {
+    if (hasExtra && !collapsedByUser.current) setExpanded(true);
+  }, [hasExtra]);
+
+  const visibleCount = expanded ? LINKED_CASE_SLOT_COUNT : LINKED_CASE_COLLAPSED_COUNT;
+
+  return (
+    <>
+      <ul className="mt-2 space-y-1">
+        {normalized.slice(0, visibleCount).map((value, index) => (
+          <li key={index}>
+            <LinkedCaseField
+              slot={index + 1}
+              value={value}
+              onSave={(next) => onSave(index as LinkedCaseIndex, next)}
+            />
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        onClick={() =>
+          setExpanded((open) => {
+            const next = !open;
+            collapsedByUser.current = !next;
+            return next;
+          })
+        }
+        aria-expanded={expanded}
+        title={expanded ? "Show 3 linked cases" : "Expand to 6 linked cases"}
+        className="mt-1.5 flex w-full items-center justify-center gap-1 rounded border border-dashed border-zendesk-border px-1 py-1 text-[10px] font-medium text-zendesk-muted hover:bg-gray-50 hover:text-zendesk-navy"
+      >
+        <ChevronDown
+          className={`h-3 w-3 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`}
+          aria-hidden
+        />
+        {expanded ? "Show 3" : "Expand to 6"}
+      </button>
+    </>
   );
 }
 

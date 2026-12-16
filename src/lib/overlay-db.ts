@@ -28,6 +28,13 @@ import {
   buildThreadLinkUpdatedBody,
 } from "./gmail-thread-link";
 import { isGmailApiThreadId } from "./gmail-urls";
+import {
+  emptyLinkedCases,
+  LINKED_CASE_COLUMNS,
+  normalizeLinkedCases,
+  type LinkedCaseIndex,
+  type LinkedCases,
+} from "./linked-cases";
 import type { CoverSheetEntry, SheetConfig, ThreadMessage, ThreadMessageAttachment, Ticket } from "./types";
 import { parseTicketRowId } from "./types";
 import { normalizeSheetConfig } from "./column-mapper";
@@ -317,7 +324,7 @@ function getDb(): Database.Database {
   } catch {
     /* column exists */
   }
-  for (const column of ["linked_case_1", "linked_case_2", "linked_case_3"]) {
+  for (const column of LINKED_CASE_COLUMNS) {
     try {
       db.exec(`ALTER TABLE ticket_overlay ADD COLUMN ${column} TEXT`);
     } catch {
@@ -559,7 +566,7 @@ export interface TicketOverlay {
   crmAirbnbUserId: string | null;
   airbnbUserIdSource: AirbnbUserIdSource;
   initialResponseSlaCleared: boolean;
-  linkedCases: [string, string, string];
+  linkedCases: LinkedCases;
   /** Timestamp + requester email when this overlay row was last bound to a sheet intake. */
   intakeIdentity: string | null;
   exists: boolean;
@@ -568,7 +575,7 @@ export interface TicketOverlay {
 function readOverlayRow(rowId: string): TicketOverlay {
   const row = getDb()
     .prepare(
-      "SELECT status, status_source, sheet_status, crm_subject, admin_notes, admin_notes_source, sheet_case_summary, gmail_thread_id, gmail_thread_open_url, contact_reason, contact_reason_source, status_changed_at, pending_reopen_hours, resolved_closed, sla_hours, sla_due_at, crm_airbnb_user_id, airbnb_user_id_source, initial_response_sla_cleared, linked_case_1, linked_case_2, linked_case_3, intake_identity FROM ticket_overlay WHERE row_id = ?"
+      "SELECT status, status_source, sheet_status, crm_subject, admin_notes, admin_notes_source, sheet_case_summary, gmail_thread_id, gmail_thread_open_url, contact_reason, contact_reason_source, status_changed_at, pending_reopen_hours, resolved_closed, sla_hours, sla_due_at, crm_airbnb_user_id, airbnb_user_id_source, initial_response_sla_cleared, linked_case_1, linked_case_2, linked_case_3, linked_case_4, linked_case_5, linked_case_6, intake_identity FROM ticket_overlay WHERE row_id = ?"
     )
     .get(rowId) as
     | {
@@ -594,6 +601,9 @@ function readOverlayRow(rowId: string): TicketOverlay {
         linked_case_1: string | null;
         linked_case_2: string | null;
         linked_case_3: string | null;
+        linked_case_4: string | null;
+        linked_case_5: string | null;
+        linked_case_6: string | null;
         intake_identity: string | null;
       }
     | undefined;
@@ -618,7 +628,7 @@ function readOverlayRow(rowId: string): TicketOverlay {
       crmAirbnbUserId: null,
       airbnbUserIdSource: "sheet",
       initialResponseSlaCleared: false,
-      linkedCases: ["", "", ""],
+      linkedCases: emptyLinkedCases(),
       intakeIdentity: null,
       exists: false,
     };
@@ -650,11 +660,14 @@ function readOverlayRow(rowId: string): TicketOverlay {
     crmAirbnbUserId: row.crm_airbnb_user_id,
     airbnbUserIdSource,
     initialResponseSlaCleared: row.initial_response_sla_cleared === 1,
-    linkedCases: [
-      row.linked_case_1?.trim() ?? "",
-      row.linked_case_2?.trim() ?? "",
-      row.linked_case_3?.trim() ?? "",
-    ],
+    linkedCases: normalizeLinkedCases([
+      row.linked_case_1,
+      row.linked_case_2,
+      row.linked_case_3,
+      row.linked_case_4,
+      row.linked_case_5,
+      row.linked_case_6,
+    ]),
     intakeIdentity: row.intake_identity?.trim() || null,
     exists: true,
   };
@@ -1116,15 +1129,14 @@ export function updateTicketSubject(rowId: string, subject: string): void {
 
 export function updateTicketLinkedCase(
   rowId: string,
-  index: 0 | 1 | 2,
+  index: LinkedCaseIndex,
   value: string
 ): void {
   const existing = readOverlayRow(rowId);
   if (!existing.exists) {
     upsertOverlayRow(rowId, overlayFields(existing), {});
   }
-  const column =
-    index === 0 ? "linked_case_1" : index === 1 ? "linked_case_2" : "linked_case_3";
+  const column = LINKED_CASE_COLUMNS[index];
   const trimmed = value.trim();
   getDb()
     .prepare(
@@ -2700,6 +2712,9 @@ function resetOverlayForReplacedIntake(
            linked_case_1 = NULL,
            linked_case_2 = NULL,
            linked_case_3 = NULL,
+           linked_case_4 = NULL,
+           linked_case_5 = NULL,
+           linked_case_6 = NULL,
            bg_gmail_sync_enabled_at = NULL,
            bg_gmail_sync_last_at = NULL,
            resolved_at = NULL,

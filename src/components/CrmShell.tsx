@@ -55,7 +55,7 @@ import {
   setCrmErrorLoggingEnabled,
   type TicketListRefreshReason,
 } from "@/lib/crm-debug-log";
-import { parseLinkedCase } from "@/lib/linked-cases";
+import { normalizeLinkedCases, parseLinkedCase, type LinkedCaseIndex } from "@/lib/linked-cases";
 import { usePersistedBoolean } from "@/hooks/usePersistedBoolean";
 import { usePendingSendQueue } from "@/hooks/usePendingSendQueue";
 import type { QueuedSendPayload } from "@/lib/queued-send";
@@ -1306,7 +1306,7 @@ export function CrmShell() {
 
   async function handleLinkedCaseChange(
     rowId: string,
-    index: 0 | 1 | 2,
+    index: LinkedCaseIndex,
     linkedCaseUrl: string
   ) {
     const rowNumber = tickets.find((t) => t.rowId === rowId)?.rowNumber;
@@ -1338,7 +1338,7 @@ export function CrmShell() {
     setTickets((prev) =>
       prev.map((t) => {
         if (t.rowId !== rowId) return t;
-        const linkedCases = [...t.linkedCases] as [string, string, string];
+        const linkedCases = normalizeLinkedCases(t.linkedCases);
         linkedCases[index] = linkedCaseUrl;
         return { ...t, linkedCases };
       })

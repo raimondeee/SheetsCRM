@@ -1,3 +1,54 @@
+/** Collapsed rail shows this many slots; expand reveals the rest. */
+export const LINKED_CASE_COLLAPSED_COUNT = 3;
+export const LINKED_CASE_SLOT_COUNT = 6;
+
+export const LINKED_CASE_COLUMNS = [
+  "linked_case_1",
+  "linked_case_2",
+  "linked_case_3",
+  "linked_case_4",
+  "linked_case_5",
+  "linked_case_6",
+] as const;
+
+export type LinkedCaseIndex = 0 | 1 | 2 | 3 | 4 | 5;
+export type LinkedCases = [string, string, string, string, string, string];
+
+export function emptyLinkedCases(): LinkedCases {
+  return ["", "", "", "", "", ""];
+}
+
+export function isLinkedCaseIndex(index: unknown): index is LinkedCaseIndex {
+  return (
+    typeof index === "number" &&
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index < LINKED_CASE_SLOT_COUNT
+  );
+}
+
+/** Pad or trim stored values to the six overlay slots. */
+export function normalizeLinkedCases(
+  values: readonly (string | null | undefined)[] | null | undefined
+): LinkedCases {
+  const source = values ?? [];
+  return [
+    source[0]?.trim() ?? "",
+    source[1]?.trim() ?? "",
+    source[2]?.trim() ?? "",
+    source[3]?.trim() ?? "",
+    source[4]?.trim() ?? "",
+    source[5]?.trim() ?? "",
+  ];
+}
+
+/** True when a slot past the collapsed three already has a saved case. */
+export function linkedCasesUseExpandedSlots(cases: readonly string[]): boolean {
+  return cases
+    .slice(LINKED_CASE_COLLAPSED_COUNT, LINKED_CASE_SLOT_COUNT)
+    .some((value) => value.trim().length > 0);
+}
+
 export interface ParsedLinkedCase {
   label: string;
   url: string | null;

@@ -8,6 +8,7 @@
  * @see column-mapper (header → role), overlay-db (CRM-owned fields), sheets (intake)
  */
 import type { BusinessHoursConfig } from "./business-hours";
+import type { LinkedCases } from "./linked-cases";
 
 export type ColumnRole =
   | "rowKey"
@@ -158,8 +159,8 @@ export interface Ticket {
   gmailLinkArchivedAt: string | null;
   /** Next outbound send should start a fresh Gmail thread (not reply to a prior link). */
   forceNewGmailThreadOnSend: boolean;
-  /** CRM-only linked case URLs (not synced to intake sheet) */
-  linkedCases: [string, string, string];
+  /** CRM-only linked case URLs (not synced to intake sheet). Slots 4–6 stay collapsed until expanded or filled. */
+  linkedCases: LinkedCases;
   /** When set, ticket is from a teammate cover sheet (Setup → Team coverage). */
   coverSourceLabel?: string | null;
   /** CRM-only manual Airbnb User ID from Internal tools (syncs to mapped airbnbUserId column). */

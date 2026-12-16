@@ -126,7 +126,7 @@ export const HELP_TOUR_SPOTS: HelpTourSpot[] = [
   {
     id: "linked-cases",
     title: "Linked cases",
-    body: "Store related case references (up to three slots) so you can jump between connected tickets. Edit a slot to attach or update a linked case ID.",
+    body: "Store related case references (up to six slots) so you can jump between connected tickets. Three slots show by default; expand to six when you need more. Tickets that already use a fourth, fifth, or sixth slot open expanded.",
     match: { text: "Linked cases", tagNames: ["p", "h3", "span"], dataHelpTour: "linked-cases" },
     missingHint: "Expand Internal tools on a selected ticket.",
   },
