@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, type MouseEvent } from "react";
+import { presentQuotedPlain, splitQuotedHistory } from "@/lib/email-quoted-history";
 import { looksLikeHtml, sanitizeEmailHtml } from "@/lib/html-utils";
 
 interface ThreadMessageBodyProps {
@@ -32,27 +33,56 @@ function openThreadLinkInNewTab(event: MouseEvent<HTMLElement>) {
   window.open(anchor.href, "_blank", "noopener,noreferrer");
 }
 
-/**
- * Render a CRM thread message body.
- * HTML bodies keep draft/Gmail spacing + formatting; plain text uses pre-wrap.
- * Links always open in a new tab.
- */
-function ThreadMessageBodyComponent({ body, className = "" }: ThreadMessageBodyProps) {
+function MessageBodyContent({
+  body,
+  className,
+}: {
+  body: string;
+  className: string;
+}) {
   const trimmed = body.trim();
   if (!trimmed) return null;
 
   if (looksLikeHtml(trimmed)) {
     return (
       <div
-        className={`thread-message-body mt-2 text-sm ${className}`.trim()}
+        className={`thread-message-body text-sm ${className}`.trim()}
         dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(trimmed) }}
         onClick={openThreadLinkInNewTab}
       />
     );
   }
 
+  return <p className={`whitespace-pre-wrap text-sm ${className}`.trim()}>{body}</p>;
+}
+
+/**
+ * Render a CRM thread message body.
+ * HTML bodies keep draft/Gmail spacing + formatting; plain text uses pre-wrap.
+ * Links always open in a new tab. Quoted history stays behind a Gmail-style
+ * ellipsis; the thread already shows each message on its own.
+ */
+function ThreadMessageBodyComponent({ body, className = "" }: ThreadMessageBodyProps) {
+  const trimmed = body.trim();
+  if (!trimmed) return null;
+  const { fresh, quoted } = splitQuotedHistory(trimmed);
+  const quotedDisplay =
+    quoted && !looksLikeHtml(quoted) ? presentQuotedPlain(quoted) : quoted;
+
   return (
-    <p className={`mt-2 whitespace-pre-wrap text-sm ${className}`.trim()}>{body}</p>
+    <div className="mt-2">
+      <MessageBodyContent body={fresh} className={className} />
+      {quotedDisplay ? (
+        <details className="thread-quoted-history">
+          <summary aria-label="Quoted earlier messages">
+            <span aria-hidden="true">···</span>
+          </summary>
+          <div className="thread-quoted-history-body">
+            <MessageBodyContent body={quotedDisplay} className={className} />
+          </div>
+        </details>
+      ) : null}
+    </div>
   );
 }
 

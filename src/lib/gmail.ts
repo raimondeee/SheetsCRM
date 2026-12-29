@@ -37,7 +37,7 @@ import {
   threadingHeaderLines,
 } from "./email-reply-quote";
 import { withOpsMetric } from "./ops-metrics";
-import { mapWithConcurrency } from "./async-work";
+import { coalesceInflight, mapWithConcurrency } from "./async-work";
 import {
   addThreadMessage,
   claimGmailThreadForTicket,
@@ -1203,14 +1203,40 @@ function extractBodyParts(
   return result;
 }
 
+function normalizeReplyProbe(text: string): string {
+  return text
+    .replace(/\u00a0/g, " ")
+    .replace(/[’‘]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Quoted HTML documents can survive sanitizing with the new reply missing.
+ * The plain part still has that lead; prefer it when HTML lost it.
+ */
+function htmlDroppedReplyLead(plain: string, html: string): boolean {
+  const lead = normalizeReplyProbe(stripQuotedReplyPlainText(plain));
+  if (lead.length < 12) return false;
+  const visible = normalizeReplyProbe(stripHtmlToText(html));
+  const probe = lead.slice(0, Math.min(80, lead.length));
+  return !visible.includes(probe);
+}
+
 /** Prefer sanitized HTML for CRM display; fall back to plain text. */
 function resolveMessageBodyForCrm(parts: { plain: string; html: string }): string {
   const html = parts.html.trim();
+  const plain = parts.plain.trim();
   if (html) {
     const sanitized = sanitizeEmailHtml(html);
-    if (sanitized) return sanitized;
+    if (sanitized) {
+      if (plain && htmlDroppedReplyLead(plain, sanitized)) return plain;
+      return sanitized;
+    }
   }
-  return parts.plain.trim();
+  return plain;
 }
 
 interface ParsedGmailMessage {
@@ -1573,6 +1599,42 @@ export async function importAttachmentsFromTransientGmailDraft(params: {
   }
 }
 
+/** One Gmail message → overlay row. Returns true when a row was written. */
+function persistImportedGmailMessage(
+  msg: gmail_v1.Schema$Message,
+  threadId: string,
+  ticketRowId: string,
+  requesterEmail: string,
+  agentEmail: string,
+  knownIds: Set<string>,
+  importCutoff: string | null
+): boolean {
+  if (!msg.id) return false;
+  if (isGmailMessageRedactionBlocked(ticketRowId, msg.id)) return false;
+  if (msg.threadId && msg.threadId !== threadId) return false;
+
+  const parsed = parseGmailMessage(msg, ticketRowId, requesterEmail, agentEmail);
+  if (!parsed || parsed.message.gmailThreadId !== threadId) return false;
+
+  const existsInDb = knownIds.has(msg.id);
+  if (
+    !existsInDb &&
+    importCutoff &&
+    new Date(parsed.message.sentAt).getTime() < new Date(importCutoff).getTime()
+  ) {
+    return false;
+  }
+
+  upsertThreadMessageFromGmail(parsed.message, parsed.attachments);
+  knownIds.add(msg.id);
+  return true;
+}
+
+/**
+ * Import one Gmail thread into the overlay.
+ * Unchanged threads stop after a minimal id check — no full MIME download and
+ * no rewrite of message bodies already stored locally.
+ */
 async function importThreadMessages(
   gmail: gmail_v1.Gmail,
   threadId: string,
@@ -1581,9 +1643,61 @@ async function importThreadMessages(
   agentEmail: string,
   knownIds: Set<string>,
   importCutoff: string | null
-): Promise<void> {
+): Promise<boolean> {
   const owner = getTicketRowIdForGmailThread(threadId);
-  if (owner && owner !== ticketRowId) return;
+  if (owner && owner !== ticketRowId) return false;
+
+  let listedIds: string[] = [];
+  try {
+    const minimal = await gmail.users.threads.get({
+      userId: "me",
+      id: threadId,
+      format: "minimal",
+    });
+    listedIds = (minimal.data.messages ?? [])
+      .map((message) => message.id)
+      .filter((id): id is string => Boolean(id));
+  } catch {
+    listedIds = [];
+  }
+
+  const missingIds = listedIds.filter(
+    (id) => !knownIds.has(id) && !isGmailMessageRedactionBlocked(ticketRowId, id)
+  );
+  if (listedIds.length > 0 && missingIds.length === 0) return false;
+
+  // A single format=full threads.get builds every MIME part into one response.
+  // That call is what stalls for tens of seconds on long host threads. Fetch
+  // only the new messages, and split large first imports into smaller gets.
+  const fetchIndividually =
+    missingIds.length > 12 ||
+    (missingIds.length > 0 && missingIds.length < listedIds.length);
+
+  if (fetchIndividually) {
+    const wrote = await mapWithConcurrency(missingIds, 4, async (id) => {
+      try {
+        const full = await gmail.users.messages.get({
+          userId: "me",
+          id,
+          format: "full",
+        });
+        return persistImportedGmailMessage(
+          full.data,
+          threadId,
+          ticketRowId,
+          requesterEmail,
+          agentEmail,
+          knownIds,
+          importCutoff
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(`[SheetsCRM Gmail] message import ${id}:`, message);
+        return false;
+      }
+    });
+    return wrote.some(Boolean);
+  }
 
   const thread = await gmail.users.threads.get({
     userId: "me",
@@ -1591,26 +1705,23 @@ async function importThreadMessages(
     format: "full",
   });
 
+  let wrote = false;
   for (const msg of thread.data.messages ?? []) {
-    if (!msg.id) continue;
-    if (isGmailMessageRedactionBlocked(ticketRowId, msg.id)) continue;
-    if (msg.threadId && msg.threadId !== threadId) continue;
-
-    const parsed = parseGmailMessage(msg, ticketRowId, requesterEmail, agentEmail);
-    if (!parsed || parsed.message.gmailThreadId !== threadId) continue;
-
-    const existsInDb = knownIds.has(msg.id);
     if (
-      !existsInDb &&
-      importCutoff &&
-      new Date(parsed.message.sentAt).getTime() < new Date(importCutoff).getTime()
+      persistImportedGmailMessage(
+        msg,
+        threadId,
+        ticketRowId,
+        requesterEmail,
+        agentEmail,
+        knownIds,
+        importCutoff
+      )
     ) {
-      continue;
+      wrote = true;
     }
-
-    upsertThreadMessageFromGmail(parsed.message, parsed.attachments);
-    knownIds.add(msg.id);
   }
+  return wrote;
 }
 
 /**
@@ -1627,17 +1738,31 @@ export async function syncGmailThreadForTicket(params: {
    */
   markRead?: boolean;
 }): Promise<{ messages: ThreadMessage[]; statusReopened: boolean }> {
-  return withOpsMetric("gmail", "thread.sync", async () => {
-  const gmail = await getGmailClient();
   const markRead = params.markRead !== false;
-
-  async function markLinkedThreadRead(): Promise<void> {
-    if (!markRead) return;
-    await markTicketGmailThreadAsRead({
+  // Share one in-flight import per ticket so opening a conversation does not
+  // start a second full download while background polling is already syncing it.
+  const result = await coalesceInflight(`gmail-thread-sync:${params.ticketRowId}`, () =>
+    syncGmailThreadForTicketBody(params)
+  );
+  if (markRead) {
+    void markTicketGmailThreadAsRead({
       ticketRowId: params.ticketRowId,
       requesterEmail: params.requesterEmail,
+    }).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`[SheetsCRM Gmail] mark read (${params.ticketRowId}):`, message);
     });
   }
+  return result;
+}
+
+async function syncGmailThreadForTicketBody(params: {
+  ticketRowId: string;
+  requesterEmail: string;
+  intakeTimestamp?: string;
+}): Promise<{ messages: ThreadMessage[]; statusReopened: boolean }> {
+  return withOpsMetric("gmail", "thread.sync", async () => {
+  const gmail = await getGmailClient();
 
   pruneMismatchedThreadMessages(params.ticketRowId);
   dedupeThreadMessagesForTicket(params.ticketRowId);
@@ -1647,7 +1772,6 @@ export async function syncGmailThreadForTicket(params: {
     if (params.intakeTimestamp) {
       refreshResponseSlaDueAt(params.ticketRowId, params.intakeTimestamp);
     }
-    await markLinkedThreadRead();
     return {
       messages: getThreadMessages(params.ticketRowId),
       statusReopened,
@@ -1668,7 +1792,6 @@ export async function syncGmailThreadForTicket(params: {
     if (params.intakeTimestamp) {
       refreshResponseSlaDueAt(params.ticketRowId, params.intakeTimestamp);
     }
-    await markLinkedThreadRead();
     return {
       messages: getThreadMessages(params.ticketRowId),
       statusReopened,
@@ -1681,6 +1804,7 @@ export async function syncGmailThreadForTicket(params: {
     existing.map((m) => m.gmailMessageId).filter((id): id is string => Boolean(id))
   );
 
+  let imported = false;
   for (const threadId of threadIds) {
     const resolved =
       isGmailApiThreadId(threadId)
@@ -1692,7 +1816,7 @@ export async function syncGmailThreadForTicket(params: {
     if (!resolved) continue;
 
     const importCutoff = getGmailThreadImportCutoffForThread(params.ticketRowId, threadId);
-    await importThreadMessages(
+    const wrote = await importThreadMessages(
       gmail,
       resolved,
       params.ticketRowId,
@@ -1701,16 +1825,18 @@ export async function syncGmailThreadForTicket(params: {
       knownIds,
       importCutoff
     );
+    if (wrote) imported = true;
   }
 
-  pruneMismatchedThreadMessages(params.ticketRowId);
-  dedupeThreadMessagesForTicket(params.ticketRowId);
+  if (imported) {
+    pruneMismatchedThreadMessages(params.ticketRowId);
+    dedupeThreadMessagesForTicket(params.ticketRowId);
+  }
 
   const statusReopened = reopenPendingOnCustomerReply(params.ticketRowId);
   if (params.intakeTimestamp) {
     refreshResponseSlaDueAt(params.ticketRowId, params.intakeTimestamp);
   }
-  await markLinkedThreadRead();
   const messages = getThreadMessages(params.ticketRowId).sort(
     (a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime()
   );
@@ -2058,26 +2184,13 @@ export async function markTicketGmailThreadAsRead(params: {
     return anyMarked;
   }
 
-  let threadId = await ensureTicketGmailApiThreadId({
+  // Only mark a thread we already linked (or can resolve from a stored Gmail URL).
+  // Searching the mailbox by sender here scanned up to 200 messages and stalled
+  // the conversation open for the whole search.
+  const threadId = await ensureTicketGmailApiThreadId({
     ticketRowId: params.ticketRowId,
     requesterEmail: params.requesterEmail,
   });
-
-  if (!threadId && params.requesterEmail?.trim()) {
-    const gmail = await getGmailClient();
-    if (gmail) {
-      const resolved = await resolveThreadIdByGmailSearch(
-        gmail,
-        `from:${params.requesterEmail.trim()}`,
-        params.requesterEmail
-      );
-      if (resolved) {
-        claimGmailThreadForTicket(params.ticketRowId, resolved);
-        threadId = resolved;
-      }
-    }
-  }
-
   if (!threadId) return false;
 
   return markGmailThreadAsRead(threadId);

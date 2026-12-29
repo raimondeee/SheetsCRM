@@ -936,7 +936,7 @@ export function CrmShell() {
     statusAfterSend: string,
     ticketsSnapshot?: Ticket[]
   ): boolean {
-    if (statusAfterSend === "unchanged") return true;
+    if (statusAfterSend === "unchanged" || statusAfterSend === "open") return true;
     const ticketList = ticketsAfterSend(ticketsSnapshot ?? tickets, rowId, statusAfterSend);
     return applySendHandoff(rowId, ticketList, { showVictoryWhenDone: false });
   }
@@ -956,10 +956,26 @@ export function CrmShell() {
 
   async function handleTicketSent(
     rowId: string,
-    status: "pending" | "resolved" | "unchanged",
+    status: "pending" | "resolved" | "open" | "unchanged",
     closeOutcome?: CloseOutcomeAnswers
   ) {
     if (status === "unchanged") {
+      setComposeClearedRowId(rowId);
+      return;
+    }
+
+    if (status === "open") {
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.rowId === rowId
+            ? {
+                ...buildOptimisticStatusFields(t, "open", prefsRef.current.defaultSlaHours),
+                resolvedClosed: false,
+                pendingReopenHours: null,
+              }
+            : t
+        )
+      );
       setComposeClearedRowId(rowId);
       return;
     }

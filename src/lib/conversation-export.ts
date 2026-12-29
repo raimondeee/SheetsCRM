@@ -127,3 +127,10 @@ export function buildGleanServiceChatUrl(message: string): string {
   });
   return `${GLEAN_SERVICE_CHAT_BASE_URL}?${params.toString()}`;
 }
+
+const CLAUDE_NEW_CHAT_BASE_URL = "https://claude.ai/new";
+
+export function buildClaudeNewChatUrl(prompt: string): string {
+  const params = new URLSearchParams({ q: prompt });
+  return `${CLAUDE_NEW_CHAT_BASE_URL}?${params.toString()}`;
+}

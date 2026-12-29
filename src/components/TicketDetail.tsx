@@ -102,6 +102,7 @@ import { threadLinkNoticeNeedsBackfill } from "@/lib/gmail-thread-link";
 import {
   formatConversationForClipboard,
   buildGleanServiceChatUrl,
+  buildClaudeNewChatUrl,
   GLEAN_THREAD_SUMMARY_PROMPT,
   GLEAN_RESPONSE_PROMPT,
   GLEAN_ESCALATION_PROMPT,
@@ -171,6 +172,17 @@ import {
 } from "lucide-react";
 type ComposePanelView = "split" | "draft-full" | "conversation-full";
 
+function priorConversationDirection(
+  messages: Array<{ direction: string }>,
+  index: number
+): "inbound" | "outbound" | null {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const direction = messages[i]?.direction;
+    if (direction === "inbound" || direction === "outbound") return direction;
+  }
+  return null;
+}
+
 interface TicketDetailProps {
   ticket: Ticket | null;
   initialResponseHours: number;
@@ -207,7 +219,7 @@ interface TicketDetailProps {
     active: boolean;
     secondsLeft: number;
     label: string | null;
-    status: "pending" | "resolved" | "unchanged";
+    status: "pending" | "resolved" | "open" | "unchanged";
     attachmentCount: number;
     onUndo: () => void;
   };
@@ -358,6 +370,9 @@ export function TicketDetail({
   const [emailCopied, setEmailCopied] = useState(false);
   const [conversationCopied, setConversationCopied] = useState(false);
   const [gleanOpenedKind, setGleanOpenedKind] = useState<
+    "summary" | "response" | "escalation" | null
+  >(null);
+  const [claudeOpenedKind, setClaudeOpenedKind] = useState<
     "summary" | "response" | "escalation" | null
   >(null);
   const [attachmentFolderBusy, setAttachmentFolderBusy] = useState(false);
@@ -529,17 +544,44 @@ export function TicketDetail({
   useEffect(() => {
     let cancelled = false;
     setMarketManagersLoaded(false);
+
     (async () => {
-      try {
-        const res = await fetch("/api/market-managers");
-        const data = await res.json();
-        if (!cancelled && !data.error) {
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 2 && !cancelled; attempt++) {
+        try {
+          const res = await fetch("/api/market-managers", {
+            cache: "no-store",
+            credentials: "same-origin",
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            managers?: MarketManager[];
+          };
+          if (!res.ok || data.error) {
+            throw new Error(
+              typeof data.error === "string" && data.error
+                ? data.error
+                : `HTTP ${res.status}`
+            );
+          }
+          if (cancelled) return;
           setMarketManagers(data.managers ?? []);
+          setMarketManagersLoaded(true);
+          return;
+        } catch (error) {
+          lastError = error;
+          // "Failed to fetch" is a dropped connection (server restart, compile, offline).
+          // Retry once so a blip does not leave the directory unloaded for the session.
+          const retry = error instanceof TypeError && attempt === 0 && !cancelled;
+          if (!retry) break;
+          await new Promise((resolve) => window.setTimeout(resolve, 400));
         }
-      } finally {
-        if (!cancelled) setMarketManagersLoaded(true);
+      }
+      if (!cancelled) {
+        logCrmError("Market manager directory failed", lastError);
       }
     })();
+
     return () => {
       cancelled = true;
     };
@@ -577,12 +619,35 @@ export function TicketDetail({
         subject: ticket.subject,
         timestamp: ticket.timestamp,
       });
+      const threadUrl = `/api/tickets/${encodeURIComponent(ticketRowId)}/thread?${params.toString()}`;
       const started = performance.now();
       try {
-        const res = await fetch(
-          `/api/tickets/${encodeURIComponent(ticketRowId)}/thread?${params.toString()}&_=${Date.now()}`,
-          { cache: "no-store", credentials: "same-origin" }
-        );
+        // Paint the overlay copy immediately. The live Gmail sync below can take
+        // a long time on large threads; the panel should not wait on it.
+        if (reason === "ticket-open") {
+          try {
+            const cacheRes = await fetch(`${threadUrl}&cache=1&_=${Date.now()}`, {
+              cache: "no-store",
+              credentials: "same-origin",
+            });
+            if (generation === threadLoadGenerationRef.current && cacheRes.ok) {
+              const cacheData = (await cacheRes.json()) as { messages?: ThreadMessage[] };
+              const cachedMessages = Array.isArray(cacheData.messages) ? cacheData.messages : [];
+              if (cachedMessages.length > 0) {
+                setMessages(cachedMessages);
+                setThreadLoading(false);
+              }
+            }
+          } catch {
+            /* live sync below still runs */
+          }
+          if (generation !== threadLoadGenerationRef.current) return;
+        }
+
+        const res = await fetch(`${threadUrl}&_=${Date.now()}`, {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
         const data = await res.json();
         const duration = performance.now() - started;
         if (generation !== threadLoadGenerationRef.current) return;
@@ -629,9 +694,11 @@ export function TicketDetail({
         // and skip setState when content is unchanged so selection doesn't jump.
         const selectingConversation = isSelectingInside(conversationPanelRef.current);
         if (!(reason === "timer" && selectingConversation)) {
-          setMessages((prev) =>
-            threadMessagesLookEqual(prev, loadedMessages) ? prev : loadedMessages
-          );
+          setMessages((prev) => {
+            if (threadMessagesLookEqual(prev, loadedMessages)) return prev;
+            if (reason === "ticket-open") shouldScrollConversationToNewestRef.current = true;
+            return loadedMessages;
+          });
         }
         if (loadedMessages.length > 0 && !(reason === "timer" && selectingConversation)) {
           const threadCc = deriveThreadCcRecipients(loadedMessages, {
@@ -1064,6 +1131,33 @@ export function TicketDetail({
     window.setTimeout(() => setGleanOpenedKind(null), 2000);
   }
 
+  async function openClaudeWithPrompt(
+    prompt: string,
+    kind: "summary" | "response" | "escalation"
+  ) {
+    if (!ticket) return;
+    const thread = formatConversationForClipboard({ ticket, messages });
+    const claudeUrl = buildClaudeNewChatUrl(prompt);
+
+    try {
+      await navigator.clipboard.writeText(thread);
+    } catch {
+      window.alert("Could not copy conversation to clipboard.");
+      return;
+    }
+
+    const popup = window.open(claudeUrl, "_blank", "noopener,noreferrer");
+    if (!popup) {
+      window.alert(
+        "Your browser blocked the Claude popup. Allow popups for SheetsCRM and try again."
+      );
+      return;
+    }
+
+    setClaudeOpenedKind(kind);
+    window.setTimeout(() => setClaudeOpenedKind(null), 2000);
+  }
+
   async function openTicketAttachmentFolder() {
     if (!ticket || attachmentFolderBusy) return;
 
@@ -1348,7 +1442,7 @@ export function TicketDetail({
   }
 
   function queueSend(
-    statusAfterSend: "pending" | "resolved" | "unchanged",
+    statusAfterSend: "pending" | "resolved" | "open" | "unchanged",
     buttonId: string,
     closeOutcome?: CloseOutcomeAnswers
   ) {
@@ -1963,7 +2057,9 @@ export function TicketDetail({
                                 ? "Resolved"
                                 : pendingSendUndo.status === "pending"
                                   ? "Pending"
-                                  : "Send only"}
+                                  : pendingSendUndo.status === "open"
+                                    ? "Open"
+                                    : "Send only"}
                               {pendingSendUndo.attachmentCount > 0 && (
                                 <span>
                                   {" "}
@@ -1979,9 +2075,9 @@ export function TicketDetail({
                       <div className="flex flex-wrap items-end gap-3.5">
                       <button
                         type="button"
-                        onClick={() => queueSend("unchanged", "send-only")}
+                        onClick={() => queueSend("open", "send-only")}
                         disabled={sendQueueBusy || isSending}
-                        title="Send reply without changing ticket status"
+                        title="Send reply and set the ticket to Open"
                         className={actionButtonClass(
                           "send-only",
                           "flex items-center gap-1 rounded border border-zendesk-green bg-white px-2.5 py-1 text-xs font-medium text-zendesk-green hover:bg-green-50 disabled:opacity-50"
@@ -2521,7 +2617,7 @@ export function TicketDetail({
                 className={`h-3 w-3 transition-transform ${headerDetailsOpen ? "rotate-180" : ""}`}
               />
             </button>
-            <div className="flex flex-wrap items-center justify-end gap-1">
+            <div className="grid grid-cols-[repeat(4,max-content)] items-center justify-items-start gap-1">
               <button
                 type="button"
                 onClick={() => void openGleanWithPrompt(GLEAN_THREAD_SUMMARY_PROMPT, "summary")}
@@ -2593,6 +2689,60 @@ export function TicketDetail({
               >
                 <Copy className="h-3 w-3 shrink-0" aria-hidden />
                 {conversationCopied ? "Copied" : "Copy thread"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void openClaudeWithPrompt(GLEAN_THREAD_SUMMARY_PROMPT, "summary")}
+                className="inline-flex items-center gap-0.5 rounded border border-zendesk-border px-2 py-1 text-[10px] font-medium text-zendesk-muted hover:bg-gray-100 hover:text-zendesk-navy"
+                title={
+                  claudeOpenedKind === "summary"
+                    ? "Opened Claude — paste the copied thread into chat"
+                    : "Copy thread to clipboard and open Claude with summary prompt"
+                }
+                aria-label={
+                  claudeOpenedKind === "summary"
+                    ? "Opened Claude — paste the copied thread into chat"
+                    : "Copy thread to clipboard and open Claude with summary prompt"
+                }
+              >
+                <Sparkles className="h-3 w-3 shrink-0" aria-hidden />
+                {claudeOpenedKind === "summary" ? "Opened" : "Claude Summary"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void openClaudeWithPrompt(GLEAN_RESPONSE_PROMPT, "response")}
+                className="inline-flex items-center gap-0.5 rounded border border-zendesk-border px-2 py-1 text-[10px] font-medium text-zendesk-muted hover:bg-gray-100 hover:text-zendesk-navy"
+                title={
+                  claudeOpenedKind === "response"
+                    ? "Opened Claude — paste the copied thread into chat"
+                    : "Copy thread to clipboard and open Claude with response prompt"
+                }
+                aria-label={
+                  claudeOpenedKind === "response"
+                    ? "Opened Claude — paste the copied thread into chat"
+                    : "Copy thread to clipboard and open Claude with response prompt"
+                }
+              >
+                <Sparkles className="h-3 w-3 shrink-0" aria-hidden />
+                {claudeOpenedKind === "response" ? "Opened" : "Claude Response"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void openClaudeWithPrompt(GLEAN_ESCALATION_PROMPT, "escalation")}
+                className="inline-flex items-center gap-0.5 rounded border border-zendesk-border px-2 py-1 text-[10px] font-medium text-zendesk-muted hover:bg-gray-100 hover:text-zendesk-navy"
+                title={
+                  claudeOpenedKind === "escalation"
+                    ? "Opened Claude — paste the copied thread into chat"
+                    : "Copy thread to clipboard and open Claude with escalation prompt"
+                }
+                aria-label={
+                  claudeOpenedKind === "escalation"
+                    ? "Opened Claude — paste the copied thread into chat"
+                    : "Copy thread to clipboard and open Claude with escalation prompt"
+                }
+              >
+                <Sparkles className="h-3 w-3 shrink-0" aria-hidden />
+                {claudeOpenedKind === "escalation" ? "Opened" : "Claude Escalation"}
               </button>
             </div>
           </div>
@@ -2932,7 +3082,7 @@ export function TicketDetail({
               <p className="py-2 text-xs text-zendesk-muted">Loading conversation…</p>
             )}
             {/* Cached Gmail thread (+ CRM system notices); bodies from overlay, not live Gmail HTML */}
-            {messages.map((msg) => {
+            {messages.map((msg, index) => {
               if (msg.direction === "redacted") {
                 return (
                   <div
@@ -3024,15 +3174,48 @@ export function TicketDetail({
                 requesterEmail: ticket.requesterEmail,
                 agentEmails: agentAddressesOnThread(messages),
               });
+              const stackedWithPrevious =
+                priorConversationDirection(messages, index) === msg.direction;
 
               return (
+                <div key={msg.id} className="mb-3">
+                  {stackedWithPrevious && (
+                    <div
+                      className="mb-3 flex items-center gap-2"
+                      role="separator"
+                      aria-label={
+                        msg.direction === "outbound"
+                          ? "Another email you sent"
+                          : "Another reply"
+                      }
+                    >
+                      <div
+                        className={`h-px flex-1 ${
+                          msg.direction === "outbound" ? "bg-sky-400" : "bg-slate-300"
+                        }`}
+                      />
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                          msg.direction === "outbound"
+                            ? "bg-sky-100 text-sky-900 ring-1 ring-sky-300"
+                            : "bg-slate-100 text-slate-600 ring-1 ring-slate-200"
+                        }`}
+                      >
+                        {msg.direction === "outbound" ? "Another email you sent" : "Another reply"}
+                      </span>
+                      <div
+                        className={`h-px flex-1 ${
+                          msg.direction === "outbound" ? "bg-sky-400" : "bg-slate-300"
+                        }`}
+                      />
+                    </div>
+                  )}
                 <div
-                  key={msg.id}
                   data-thread-msg-id={msg.id}
-                  className={`mb-2 rounded border p-2.5 ${
+                  className={`rounded border border-l-4 p-2.5 ${
                     msg.direction === "outbound"
-                      ? "ml-4 border-zendesk-border bg-blue-50"
-                      : "mr-4 border-zendesk-border bg-white"
+                      ? "ml-5 border-sky-200 border-l-sky-500 bg-blue-50"
+                      : "mr-5 border-zendesk-border border-l-slate-400 bg-white"
                   }`}
                 >
                   <div className="flex justify-between gap-2 text-xs text-zendesk-muted">
@@ -3088,6 +3271,7 @@ export function TicketDetail({
                       {redactingMessageId === msg.id ? "Redacting…" : "Redact & stop re-sync"}
                     </button>
                   </div>
+                </div>
                 </div>
               );
             })}

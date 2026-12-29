@@ -21,12 +21,20 @@ export function MarketManagersPanel() {
     (async () => {
       setLoading(true);
       try {
-        const res = await fetch("/api/market-managers");
+        const res = await fetch("/api/market-managers", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
         const data = await res.json();
-        if (!cancelled && !data.error) {
-          setManagers(data.managers ?? []);
-          setUpdatedAt(data.updatedAt ?? null);
+        if (cancelled) return;
+        if (!res.ok || data.error) {
+          setMessage(data.error || "Could not load market managers");
+          return;
         }
+        setManagers(data.managers ?? []);
+        setUpdatedAt(data.updatedAt ?? null);
+      } catch {
+        if (!cancelled) setMessage("Could not load market managers");
       } finally {
         if (!cancelled) setLoading(false);
       }

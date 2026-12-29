@@ -131,7 +131,9 @@ function ArchiveRow({ entry }: { entry: SendArchiveEntry }) {
               ? " · Resolved"
               : entry.statusAfterSend === "pending"
                 ? " · Pending"
-                : " · Send only"}
+                : entry.statusAfterSend === "open"
+                  ? " · Open"
+                  : " · Send only"}
           </span>
         </span>
       </button>

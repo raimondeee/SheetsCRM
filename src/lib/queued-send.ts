@@ -1,6 +1,6 @@
 import type { CloseOutcomeAnswers } from "./close-outcome";
 
-export type StatusAfterSend = "pending" | "resolved" | "unchanged";
+export type StatusAfterSend = "pending" | "resolved" | "open" | "unchanged";
 
 export interface QueuedSendPayload {
   ticketRowId: string;

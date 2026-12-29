@@ -219,7 +219,7 @@ export function usePendingSendQueue({
         /* archive is best-effort */
       });
 
-      if (payload.statusAfterSend === "unchanged") {
+      if (payload.statusAfterSend === "unchanged" || payload.statusAfterSend === "open") {
         pendingVictoryRef.current = false;
       } else {
         const advanced = onAdvanceAfterSendRef.current(

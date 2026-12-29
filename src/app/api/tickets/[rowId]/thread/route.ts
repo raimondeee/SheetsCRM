@@ -1,7 +1,7 @@
 /**
  * Ticket Gmail thread API.
  *
- * GET  — sync/import thread messages into overlay cache and return them.
+ * GET  — return overlay messages. `cache=1` skips Gmail. Otherwise sync, then return.
  * POST — send a reply via Gmail as the signed-in user, update overlay/status/
  *        user-emailed, queue sheet sync + post-send thread refresh.
  *
@@ -72,8 +72,19 @@ async function handleGet(
   const { searchParams } = new URL(request.url);
   const requesterEmail = searchParams.get("email") ?? "";
   const intakeTimestamp = searchParams.get("timestamp") ?? "";
+  const cacheOnly = searchParams.get("cache") === "1";
 
   try {
+    if (cacheOnly) {
+      return NextResponse.json({
+        messages: getThreadMessages(decoded),
+        statusReopened: false,
+        cached: true,
+        gmailOpenUrl: resolveTicketGmailOpenUrl(decoded),
+        forceNewGmailThreadOnSend: ticketForceNewGmailThreadOnSend(decoded),
+      });
+    }
+
     let messages: ReturnType<typeof getThreadMessages>;
     let statusReopened: boolean;
 
@@ -172,7 +183,9 @@ async function handlePost(
         ? "resolved"
         : statusRaw === "pending"
           ? "pending"
-          : null;
+          : statusRaw === "open"
+            ? "open"
+            : null;
     const parsedCloseOutcome = parseCloseOutcomeFromUnknown(closeOutcome);
 
     if (statusAfterSend === "resolved") {
