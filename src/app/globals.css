@@ -114,22 +114,28 @@ body {
 }
 
 /* Pasted Docs/Gmail HTML often carries opaque backgrounds; keep the editor wash. */
-.reply-draft-editor :where(p, div, span, li, td, th, font, h1, h2, h3, h4, h5, h6) {
+.reply-draft-editor :where(p, div, li, td, th, font, h1, h2, h3, h4, h5, h6) {
   background-color: transparent !important;
   background-image: none !important;
 }
 
-.reply-draft-editor p {
-  margin: 0;
+.reply-draft-editor p,
+.reply-draft-editor div {
+  margin: 0 !important;
 }
 
 .reply-draft-editor p + p,
-.reply-draft-editor div + div {
-  margin-top: 0.85em;
-}
-
-.reply-draft-editor div {
-  margin: 0;
+.reply-draft-editor div + div,
+.reply-draft-editor p + ol,
+.reply-draft-editor p + ul,
+.reply-draft-editor div + ol,
+.reply-draft-editor div + ul,
+.reply-draft-editor ol + p,
+.reply-draft-editor ul + p,
+.reply-draft-editor ol + div,
+.reply-draft-editor ul + div {
+  margin-top: 1.45em !important;
+  margin-top: 1lh !important;
 }
 
 /* Match conversation/Gmail emphasis — Tailwind preflight resets heading weight. */
@@ -171,18 +177,18 @@ body {
 
 .reply-draft-editor ul {
   list-style: disc;
-  margin: 0.25rem 0 0.75rem;
-  padding-left: 1.5rem;
+  margin: 0;
+  padding-left: 1.5em;
 }
 
 .reply-draft-editor ol {
   list-style: decimal;
-  margin: 0.25rem 0 0.75rem;
-  padding-left: 1.5rem;
+  margin: 0;
+  padding-left: 1.5em;
 }
 
 .reply-draft-editor li {
-  margin: 0.125rem 0;
+  margin: 0;
 }
 
 .reply-draft-editor li > ul,
@@ -202,33 +208,39 @@ body {
   word-break: break-word;
 }
 
-.thread-message-body p {
-  margin: 0;
+.thread-message-body p,
+.thread-message-body div {
+  margin: 0 !important;
 }
 
 .thread-message-body p + p,
-.thread-message-body div + div {
-  margin-top: 0.85em;
-}
-
-.thread-message-body div {
-  margin: 0;
+.thread-message-body div + div,
+.thread-message-body p + ol,
+.thread-message-body p + ul,
+.thread-message-body div + ol,
+.thread-message-body div + ul,
+.thread-message-body ol + p,
+.thread-message-body ul + p,
+.thread-message-body ol + div,
+.thread-message-body ul + div {
+  margin-top: 1.45em !important;
+  margin-top: 1lh !important;
 }
 
 .thread-message-body ul {
   list-style: disc;
-  margin: 0.25rem 0 0.75rem;
-  padding-left: 1.5rem;
+  margin: 0;
+  padding-left: 1.5em;
 }
 
 .thread-message-body ol {
   list-style: decimal;
-  margin: 0.25rem 0 0.75rem;
-  padding-left: 1.5rem;
+  margin: 0;
+  padding-left: 1.5em;
 }
 
 .thread-message-body li {
-  margin: 0.125rem 0;
+  margin: 0;
 }
 
 .thread-message-body li > ul,

@@ -5,7 +5,7 @@
  * other clients follow In-Reply-To, References, and the quoted message.
  */
 import { randomBytes } from "crypto";
-import { escapeHtml, plainTextToHtml } from "./html-utils";
+import { escapeHtml, plainTextToHtml, sanitizeEmailHtml } from "./html-utils";
 import { encodeMimeHeaderValue } from "./mime-headers";
 
 const REPLY_PREFIX = /^(re|fw|fwd)\s*:\s*/i;
@@ -173,6 +173,12 @@ export function appendQuotedReply(params: {
 
   let parentHtml = params.parentHtml.trim();
   if (parentHtml.length > MAX_QUOTE_CHARS) parentHtml = "";
+  // Quote a fragment, not a nested `<html><body>` document. A quoted document
+  // used to swallow the new reply when the combined message was sanitized.
+  if (parentHtml) {
+    const fragment = sanitizeEmailHtml(parentHtml);
+    if (fragment) parentHtml = fragment;
+  }
   if (!parentHtml && params.parentPlain.trim()) {
     const excerpt =
       params.parentPlain.length > 12_000

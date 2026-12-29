@@ -18,6 +18,7 @@ import type { GmailThreadCandidatePreview, GmailThreadLinkResolveResult } from "
 import {
   looksLikeHtml,
   plainTextToHtml,
+  normalizeDraftHtml,
   repairDoubleEncodedNbsp,
   sanitizeEmailHtml,
   stripHtmlToText,
@@ -995,7 +996,8 @@ function appendSignatureToBody(
 
   if (isHtml) {
     // Keep real `&nbsp;` entities; collapse any prior double-encoding before send.
-    const htmlUserBody = repairDoubleEncodedNbsp(trimmed);
+    // Canonical HTML is what Gmail should show: one blank line between paragraphs.
+    const htmlUserBody = normalizeDraftHtml(repairDoubleEncodedNbsp(trimmed));
     const plain = stripHtmlToText(htmlUserBody);
     if (!signatureHtml) return { plain, html: htmlUserBody };
 
@@ -1884,7 +1886,7 @@ export async function sendReplyEmail(params: {
       params.body.trim() ||
       ((params.attachments?.length ?? 0) > 0 ? "(see attachments)" : params.body);
     const composed = appendSignatureToBody(bodyForSend, signatureHtml);
-    const outgoing = replyContext
+    const composedOutgoing = replyContext
       ? appendQuotedReply({
           plain: composed.plain,
           html: composed.html,
@@ -1894,9 +1896,12 @@ export async function sendReplyEmail(params: {
           parentHtml: replyContext.quoteHtml,
         })
       : composed;
-    // Store the sent HTML, including the quoted previous message, so the CRM
-    // matches what the recipient sees.
-    message.body = outgoing.html ? sanitizeEmailHtml(outgoing.html) : outgoing.plain;
+    // The HTML Gmail delivers is the same canonical body the CRM stores.
+    const outgoingHtml = composedOutgoing.html
+      ? sanitizeEmailHtml(composedOutgoing.html)
+      : undefined;
+    const outgoing = { plain: composedOutgoing.plain, html: outgoingHtml };
+    message.body = outgoing.html || outgoing.plain;
 
     const threadingHeaders = replyContext
       ? threadingHeaderLines({
@@ -1991,7 +1996,9 @@ export async function sendStandaloneEmail(params: {
 
     const signatureHtml = await fetchGmailSignature(gmail, from);
     const bodyForSend = params.body.trim() || "(empty report)";
-    const { plain, html } = appendSignatureToBody(bodyForSend, signatureHtml);
+    const composed = appendSignatureToBody(bodyForSend, signatureHtml);
+    const plain = composed.plain;
+    const html = composed.html ? sanitizeEmailHtml(composed.html) : undefined;
 
     const mimeBody = buildRfc822MimeMessage(
       from,
